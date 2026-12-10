@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sunda Simulator</title>
+<meta name="claude:search" content="Sunda Simulator adalah game memancing pixel 2D berbahasa Indonesia. Lempar kail, tarik ikan, kumpulkan variasinya, lalu belanja joran, kail, umpan dan kaos di warung. Ada siang, malam, hujan dan badai petir.">
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;color-scheme:light;--bg:#e8efd8;--ink:#1f3326;--card:#fbf6df;--bambu:#d9a93c;--daun:#2f6b45;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#132019;--ink:#eef3dc;--card:#203428;--daun:#7fc08f}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#132019;--ink:#eef3dc;--card:#203428;--daun:#7fc08f}
+*{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px "Pixelify Sans",monospace;-webkit-user-select:none;user-select:none}
+main{max-width:860px;margin:auto;padding:12px}
+header,nav{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+h1{margin:0;font-size:28px;color:var(--daun)}
+canvas{display:block;width:100%;image-rendering:pixelated;border:4px solid var(--bambu);border-radius:6px;margin:10px 0;touch-action:none}
+p{margin:8px 0;min-height:1.4em}
+button{font:inherit;font-weight:700;background:var(--bambu);color:#1f3326;border:0;border-bottom:4px solid #8a6420;border-radius:6px;padding:10px 14px;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible{outline:3px solid var(--daun)}
+#cast{width:100%;padding:22px;font-size:22px;touch-action:none;-webkit-touch-callout:none}
+#panel{background:var(--card);border-radius:8px;padding:12px;margin-top:10px}
+.row{display:flex;gap:8px;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:2px dotted var(--bambu)}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Sunda Simulator</h1><nav><button id="bagBtn">Tas</button><button id="shopBtn">Warung</button></nav></header>
+<p id="hud"></p>
+<canvas id="game" width="160" height="90" aria-label="Kolam pancing"></canvas>
+<p id="msg" role="status"></p>
+<button id="cast">Pancing (tahan, atau SPASI)</button>
+<section id="panel" hidden></section>
+</main>
+<script>
+const $=id=>document.getElementById(id),ctx=$("game").getContext("2d"),rnd=(a,b)=>a+Math.random()*(b-a);
+const FISH=[["Beunteur","#b4bec8",2,30,"any",6],["Nilem","#96a06e",5,22,"any",7],["Mujair","#6e826e",7,20,"any",8],["Tawes","#d2d7e1",10,14,"day",9],["Gurame","#c8966e",22,8,"day",11],["Lele","#5a5064",14,12,"night",10],["Sidat","#78965a",40,5,"night",13],["Bogo","#646e3c",18,14,"rain",10],["Bangkong Raja","#3cc85a",35,4,"rain",7],["Hampala","#e6be50",60,7,"storm",12],["Belida Petir","#fff05a",120,3,"storm",14],["Arwana","#f05a3c",90,2,"any",13],["Lauk Jurig","#dcf0f0",100,1.5,"night",9],["Naga Cai","#c83cc8",400,.3,"any",16],["Sendal Jepit","#3c5adc",1,8,"any",6],["Peti Karuhun","#dcaa28",150,.8,"any",8]];
+const MUT=[["",1,78],[" Leutik",.5,10],[" Badag",3,7],[" Emas",5,4],[" Pelangi",10,1]];
+const SHOP={Joran:[["Joran Awi",0,.14],["Joran Fiber",150,.18],["Joran Karbon",600,.22],["Joran Kujang",2000,.27]],Kail:[["Kail Peniti",0,.9],["Kail Baja",100,1.3],["Kail Kembar",450,1.7],["Kail Siliwangi",1500,2.3]],Umpan:[["Cacing",15,1.5],["Jangkrik",40,2.5],["Pelet Oncom",90,4],["Colenak Sakti",250,8]],Kaos:[["Kaos Oblong",0,1],["Pangsi Hitam",200,1.1],["Kaos KDM",500,1.25],["Batik Mega Mendung",1800,1.5]]};
+const INFO={Joran:"kotak tarik lebih besar",Kail:"waktu strike lebih lama",Umpan:"x10, ikan langka naik",Kaos:"harga jual naik"};
+const KEY="sunda-simulator";
+let data={coins:30,dex:[],bag:{},owned:{Joran:[0],Kail:[0],Kaos:[0]},gear:{Joran:0,Kail:0,Kaos:0,Umpan:0},bait:[0,0,0,0]};
+try{Object.assign(data,JSON.parse(localStorage.getItem(KEY)))}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){}};
+let state="idle",time=0,timer=0,power=0,holding=false,menu=null,tab="Joran",fishNow=null,shown=null,bobber=90,hook,pos,target,progress,weather="clear",weatherTime=20,flash=0,boltX=80;
+const night=()=>time%60>30,gear=k=>SHOP[k][data.gear[k]],say=t=>$("msg").textContent=t;
+function pick(list,weight){let r=Math.random()*list.reduce((s,x)=>s+weight(x),0);return list.find(x=>(r-=weight(x))<0)||list[0]}
+function press(){
+  if(menu)return;holding=true;
+  if(state==="idle"){state="charge";power=0;shown=null}
+  else if(state==="wait"){state="idle";say("Kecepetan euy! Coba lagi.")}
+  else if(state==="bite"){state="reel";hook=pos=target=.5;progress=.35;say("Tahan untuk naik, lepas untuk turun. Ikuti ikannya!")}
+}
+function release(){
+  holding=false;
+  if(state==="charge"){state="wait";bobber=60+power*80;timer=rnd(1,4);say("Sabar, antosan heula...")}
+}
+function bite(){
+  const k=data.gear.Umpan;let luck=1;
+  if(data.bait[k]){data.bait[k]--;luck=SHOP.Umpan[k][2];save()}
+  const ok=["any",night()?"night":"day",weather];
+  fishNow=[pick(FISH.filter(f=>ok.includes(f[4])),f=>f[3]*(f[2]>=35?luck:1)),pick(MUT,m=>m[2]*(m[1]>1?luck:1))];
+  state="bite";timer=gear("Kail")[2];say("STRIKE! Pancing sekarang!");
+}
+function finish(){
+  const [f,m]=fishNow,name=f[0]+m[0],value=Math.max(1,Math.floor(f[2]*m[1]*(1+(bobber-60)/160)));
+  const s=data.bag[name]||=[0,0];s[0]++;s[1]+=value;
+  if(!data.dex.includes(name))data.dex.push(name);
+  state="idle";shown=fishNow;say(`Mantap! Dapat ${name} (Rp ${value})`);save();
+}
+function update(dt){
+  if(menu)return;
+  time+=dt;timer-=dt;flash=Math.max(0,flash-dt);weatherTime-=dt;
+  if(weatherTime<=0){weather=["clear","clear","rain","storm"][rnd(0,4)|0];weatherTime=rnd(15,30)}
+  if(weather==="storm"&&Math.random()<dt*.4){flash=.25;boltX=rnd(20,150)}
+  if(state==="charge")power=Math.min(1,power+dt);
+  else if(state==="wait"&&timer<=0)bite();
+  else if(state==="bite"&&timer<=0){state="idle";say("Yah, kabur! Coba lagi.")}
+  else if(state==="reel"){
+    const hard=Math.min(1,fishNow[0][2]*fishNow[1][1]/200);
+    hook=Math.min(1,Math.max(0,hook+(holding?.8:-.8)*dt));
+    if(Math.random()<dt*(1+hard*2))target=Math.random();
+    pos+=(target-pos)*dt*(1.5+hard*2);
+    progress+=(Math.abs(hook-pos)<gear("Joran")[2]?.35:-.2)*dt;
+    if(progress>=1)finish();else if(progress<=0){state="idle";say("Senarna putus! Coba lagi.")}
+  }
+}
+const box=(c,x,y,w,h)=>{ctx.fillStyle=c;ctx.fillRect(x|0,y|0,w|0,h|0)};
+function poly(c,...p){ctx.fillStyle=c;ctx.beginPath();for(let i=0;i<p.length;i+=2)ctx.lineTo(p[i],p[i+1]);ctx.fill()}
+function line(c,...p){ctx.strokeStyle=c;ctx.beginPath();for(let i=0;i<p.length;i+=2)ctx.lineTo(p[i],p[i+1]);ctx.stroke()}
+function draw(){
+  const sky=weather==="rain"?"#647896":weather==="storm"?"#2d2d46":night()?"#14183c":"#82c8f0";
+  box(sky,0,0,160,90);
+  if(weather==="clear")box(night()?"#ebebff":"#ffe664",134,8,9,9);
+  poly("#3c646e",40,52,88,16,98,16,150,52);poly("#3c8250",0,52,30,30,75,52);poly("#469650",95,52,135,34,160,45,160,52);
+  box("#1e5a82",0,52,160,38);
+  for(let x=0;x<160;x+=12){box("#5aa0c8",(x+time*6)%160,55,5,1);box("#5aa0c8",(x+160-(time*4)%160)%160,72,5,1)}
+  poly("#6e502d",0,22,19,12,38,22);
+  for(const x of [3,34])box("#b49650",x,22,2,24);
+  box("#b49650",0,46,38,3);box("#826937",6,49,3,17);box("#826937",30,49,3,17);
+  const shirt=data.gear.Kaos;
+  box(["#c83c3c","#1e1e23","#f5f5f5","#2850a0"][shirt],22,34,10,9);
+  if(shirt===2)for(const x of [23,26,29])box("#1e1e1e",x,36,1,4);
+  if(shirt===3)for(const x of [23,27])box("#dce6ff",x,37,3,2);
+  box("#282832",23,43,9,3);box("#e6b48c",24,28,6,6);poly("#dcbe64",20,29,27,23,34,29);
+  line(["#aa8c3c","#3ca0dc","#32323c","#ffc828"][data.gear.Joran],30,39,52,30);
+  if(["wait","bite","reel"].includes(state)){
+    const y=52+(state==="bite"?3:Math.sin(time*4));
+    line("#e6e6e6",52,30,bobber,y);box("#e63232",bobber-1,y-1,3,3);
+  }
+  if(shown){
+    const [f,m]=shown,s=f[5]*(m[0]===" Badag"?2:1),c=m[0]===" Emas"?"#ffd700":m[0]===" Pelangi"?`hsl(${time*200%360} 90% 60%)`:f[1];
+    ctx.fillStyle=c;ctx.beginPath();ctx.ellipse(56+s/2,18,s/2,s/4+1,0,0,7);ctx.fill();
+    poly(c,57,18,52,14,52,22);box("#000",56+s-3,17,1,1);
+  }
+  if(weather!=="clear")for(let i=0;i<50;i++)box("#aac8e6",(i*37+160-time*30%160)%160,(i*53+time*120)%90,1,3);
+  if(night()||weather==="storm"){
+    box(night()?"rgba(5,5,30,.55)":"rgba(5,5,30,.3)",0,0,160,90);
+    for(const [x,y] of [[18,40],[bobber,52]]){
+      const g=ctx.createRadialGradient(x,y,1,x,y,22);g.addColorStop(0,"rgba(255,200,90,.45)");g.addColorStop(1,"rgba(255,200,90,0)");
+      box(g,x-22,y-22,44,44);
+    }
+    box("#ffc850",12,40,4,6);
+  }
+  if(flash){line("#ffffdc",boltX,0,boltX-5,15,boltX+4,28,boltX-3,52);if(!matchMedia("(prefers-reduced-motion:reduce)").matches)box(`rgba(255,255,255,${flash*2})`,0,0,160,90)}
+  if(state==="charge")box("#ffdc3c",15,7,power*24,3);
+  if(state==="reel"){
+    const half=gear("Joran")[2];
+    box("#141414",148,12,8,72);box("#50dc64",148,70-(hook+half)*44,8,half*88);
+    box(fishNow[0][1],149,68-pos*44,6,4);box("#ffdc3c",143,83-progress*70,3,progress*70);
+  }
+  const k=data.gear.Umpan;
+  $("hud").textContent=`Rp ${data.coins} | Koleksi ${data.dex.length}/80 | ${night()?"Malam":"Siang"}, ${{clear:"cerah",rain:"hujan",storm:"badai petir"}[weather]} | ${SHOP.Umpan[k][0]}: ${data.bait[k]}`;
+}
+function button(label,action,off){const b=document.createElement("button");b.textContent=label;b.disabled=!!off;b.onclick=action;return b}
+function row(text,btn){const d=document.createElement("div");d.className="row";d.append(text,btn||"");$("panel").append(d)}
+function sell(names){
+  const total=Math.floor(names.reduce((s,n)=>s+data.bag[n][1],0)*gear("Kaos")[2]);
+  names.forEach(n=>delete data.bag[n]);data.coins+=total;say(`Laku! Dapat Rp ${total}`);save();render();
+}
+function buy(i){
+  const price=SHOP[tab][i][1];
+  if(tab==="Umpan"||!data.owned[tab].includes(i)){
+    if(data.coins<price)return say("Duitna kurang, mancing deui!");
+    data.coins-=price;
+    if(tab==="Umpan")data.bait[i]+=10;else data.owned[tab].push(i);
+  }
+  data.gear[tab]=i;say(`${SHOP[tab][i][0]} dipakai`);save();render();
+}
+function render(){
+  const p=$("panel");p.replaceChildren();p.hidden=!menu;$("cast").hidden=!!menu;
+  if(menu==="bag"){
+    const names=Object.keys(data.bag).sort();
+    row(names.length?"Isi tas":"Tas masih kosong. Hayu mancing!",names.length?button("Jual semua",()=>sell(names)):null);
+    names.forEach(n=>row(`${n} x${data.bag[n][0]}`,button(`Jual Rp ${Math.floor(data.bag[n][1]*gear("Kaos")[2])}`,()=>sell([n]))));
+  }
+  if(menu==="shop"){
+    const nav=document.createElement("nav");nav.style.justifyContent="start";
+    Object.keys(SHOP).forEach(k=>nav.append(button(k,()=>{tab=k;render()},k===tab)));p.append(nav);
+    row(`Makin mahal, ${INFO[tab]}`);
+    SHOP[tab].forEach(([name,price],i)=>{
+      const own=tab!=="Umpan"&&data.owned[tab].includes(i),used=own&&data.gear[tab]===i;
+      row(tab==="Umpan"?`${name} (punya ${data.bait[i]})`:name,button(used?"Dipakai":own?"Pakai":`Beli Rp ${price}`,()=>buy(i),used));
+    });
+  }
+}
+function toggle(m){if(state!=="idle")return say("Selesaikan dulu pancingannya.");menu=menu===m?null:m;render()}
+$("bagBtn").onclick=()=>toggle("bag");$("shopBtn").onclick=()=>toggle("shop");
+for(const el of [$("cast"),$("game")]){
+  el.onpointerdown=e=>{e.preventDefault();el.setPointerCapture(e.pointerId);press()};
+  el.onpointerup=el.onpointercancel=release;el.oncontextmenu=e=>e.preventDefault();
+}
+onkeydown=e=>{if(e.code==="Space"&&!menu){e.preventDefault();if(!e.repeat)press()}};
+onkeyup=e=>{if(e.code==="Space"&&!menu){e.preventDefault();release()}};
+say("Tahan tombol Pancing lalu lepas untuk melempar kail.");
+let last=performance.now();
+(function loop(now){update(Math.min(.05,Math.max(0,(now-last)/1000)));last=now;draw();requestAnimationFrame(loop)})(last);
+</script>
+</body>
+</html>
